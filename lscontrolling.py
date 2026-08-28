@@ -70,6 +70,12 @@ if __name__ == "__main__":
             with LogContext(f"Erzeugung Sub-Bericht {pa[2]}"):
                 bericht.pa_auflistung(*pa)
 
+        # ggf. negative Kontostände für abgeschlossene Projekte auflisten
+        thresh = float(cfg['neg_threshold'])
+        with LogContext(f"Auflistung negativer Kontostände unter {thresh} Euro für IKZ {ikz}"):
+            bericht.auflistung_neg_budget_mit_threshold(agg_proj(df_ikz_ek_abgelaufen), thresh,
+                                                        f"Negative Kontenstände unter {thresh} Euro für IKZ {ikz}")
+
         # Zusammenfassung schreiben
         with LogContext(f"Erzeugung der Zusammenfassung für IKZ {ikz}"):
             bericht.zusammenfassung(f"Zusammenfassung für IKZ {ikz} (Stand 31.12.{max_jahr})")

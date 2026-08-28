@@ -58,6 +58,7 @@ class LSControllingConfig:
             'liste_pa_aufteilung': [68, 69, 90, 91, 92, 99],
             'liste_pa_keine_aufteilung': [70, 77, 94],
             'csv_detailplot': 'input/PSP_PLOT.csv',
+            'neg_threshold': -1000,
             'rm_beendet': True,
             'rm_current_year': True,
             'prt_raw': False,
@@ -714,6 +715,96 @@ class PABericht:
 
                 # Alles in den Bericht packen
                 self.pdf.append(KeepTogether([p_tit, img]))
+
+    def auflistung_neg_budget_mit_threshold(self, df_beendet, threshold, title, sum_up=True):
+
+        # Nur Projekte mit Kontostand unter dem Schwellenwert behalten
+        df_negativ = df_beendet[df_beendet['Kontostand'] < threshold]
+
+        # Wenn keine Projekte gefunden wurden, aufhören
+        if df_negativ.empty:
+            return False
+
+        # Summe aller negativen Kontostände berechnen
+        total_negativ = df_negativ['Kontostand'].sum()
+
+        # Ergebnisse im Textbericht schreiben (falls gewünscht)
+        if self.txt:
+            self.txt.append_title(title)
+            self.txt.append(f"Anzahl betroffener Projekte: {len(df_negativ)}\n")
+            self.txt.append(
+                f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n")
+
+            # Detaillierte Tabelle für Textbericht
+            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Kontostand']
+            detail_df = df_negativ[detail_cols].copy()
+            detail_df['Projektende'] = detail_df['Projektende'].dt.strftime('%d.%m.%Y')
+            detail_df['Kontostand'] = detail_df['Kontostand'].apply(
+                lambda x: locale.format_string('%.2f €', x, grouping=True))
+            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Kontostand']
+
+            self.txt.append(detail_df.to_string(index=False) + "\n\n")
+
+        # PDF-Bericht mit separater Tabelle erstellen
+        if self.pdf:
+            # Neue Seite beginnen
+            self.pdf.append(PageBreak())
+
+            # Titel für die Tabelle
+            self.pdf.append_title2(title)
+
+            # Tabellen-Daten vorbereiten
+            table_data = [
+                ['PSP-Element', 'PSP-Name', 'Projektende', 'Kontostand']
+            ]
+
+            # Zeilen für die Tabelle erstellen
+            for _, row in df_negativ.iterrows():
+                table_data.append([
+                    row['PSP'],
+                    row['PSPName'],
+                    row['Projektende'].strftime('%d.%m.%Y'),
+                    f"{row['Kontostand']:,.2f} €"
+                ])
+
+            # Tabelle erstellen und formatieren
+            table = Table(table_data)
+
+            # Stil für die Tabelle
+            style = TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#00549F")),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('ALIGN', (3, 1), (-1, -1), 'RIGHT'),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor("#C7DDF2")),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 12),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ])
+
+            # Negative Beträge rot einfärben
+            negative_style = []
+            for i, row in enumerate(df_negativ.itertuples()):
+                table_row = i + 1
+                negative_style.append(('TEXTCOLOR', (3, table_row), (3, table_row), colors.red))
+
+            full_style = TableStyle(style.getCommands() + negative_style)
+            table.setStyle(full_style)
+
+            # Tabelle zur PDF hinzufügen
+            self.pdf.append(KeepTogether([table]))
+
+            # Kommentarbereich hinzufügen
+            self.pdf.append(Paragraph("Bemerkungen:", self.pdf.styles['Heading3']))
+            self.pdf.append(Paragraph(
+                f"Insgesamt {len(df_negativ)} abgeschlossene Projekte mit negativem Kontostand unter {locale.format_string('%.2f', threshold, grouping=True)}€. ",
+                self.pdf.styles['Normal']))
+            self.pdf.append(Paragraph(f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n",
+                self.pdf.styles['Normal']))
+
+        return True
 
     # Schreiben der Details in den Textbericht (im PDF ist das nicht integriert, da es zu detailliert ist)
     def detail(self, df, title):
