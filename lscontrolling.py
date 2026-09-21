@@ -73,7 +73,7 @@ if __name__ == "__main__":
         # ggf. negative Kontostände für abgeschlossene Projekte auflisten
         thresh = float(cfg['neg_threshold'])
         with LogContext(f"Auflistung negativer Kontostände unter {thresh} Euro für IKZ {ikz}"):
-            bericht.auflistung_neg_budget_mit_threshold(agg_proj(df_ikz_ek_abgelaufen), thresh,
+            bericht.auflistung_neg_budget_mit_threshold(agg_proj(df_ikz_ek_abgelaufen), df_ikz, thresh,
                                                         f"Negative Kontenstände unter {thresh} Euro für IKZ {ikz}")
 
         # Zusammenfassung schreiben

@@ -19,7 +19,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import cm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, KeepTogether, PageBreak, TableStyle
 from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from svglib.svglib import svg2rlg
 from lscontrolling_logo import lscontrolling_logo
 from version import program_version
@@ -716,7 +716,7 @@ class PABericht:
                 # Alles in den Bericht packen
                 self.pdf.append(KeepTogether([p_tit, img]))
 
-    def auflistung_neg_budget_mit_threshold(self, df_beendet, threshold, title, sum_up=True):
+    def auflistung_neg_budget_mit_threshold(self, df_beendet, df_roh, threshold, title, sum_up=True):
 
         # Nur Projekte mit Kontostand unter dem Schwellenwert behalten
         df_negativ = df_beendet[df_beendet['Kontostand'] < threshold]
@@ -724,6 +724,13 @@ class PABericht:
         # Wenn keine Projekte gefunden wurden, aufhören
         if df_negativ.empty:
             return False
+
+        # Gesamtbudget je Projekt aus den Budgetdaten aggregieren (Originalbudget + Sonstige Zuweisungen)
+        df_budget_proj = (df_roh.groupby('PSP')[['Originalbudget', 'Sonstige Zuweisungen']]
+                          .sum(numeric_only=True).reset_index())
+        df_budget_proj['Gesamtbudget'] = df_budget_proj['Originalbudget'] + df_budget_proj['Sonstige Zuweisungen']
+        df_negativ = df_negativ.merge(df_budget_proj[['PSP', 'Gesamtbudget']], on='PSP', how='left')
+        df_negativ['Gesamtbudget'] = df_negativ['Gesamtbudget'].fillna(0)
 
         # Summe aller negativen Kontostände berechnen
         total_negativ = df_negativ['Kontostand'].sum()
@@ -736,12 +743,14 @@ class PABericht:
                 f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n")
 
             # Detaillierte Tabelle für Textbericht
-            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Kontostand']
+            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Gesamtbudget', 'Kontostand']
             detail_df = df_negativ[detail_cols].copy()
             detail_df['Projektende'] = detail_df['Projektende'].dt.strftime('%d.%m.%Y')
+            detail_df['Gesamtbudget'] = detail_df['Gesamtbudget'].apply(
+                lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Kontostand'] = detail_df['Kontostand'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
-            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Kontostand']
+            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Gesamtbudget', 'Kontostand']
 
             self.txt.append(detail_df.to_string(index=False) + "\n\n")
 
@@ -753,22 +762,27 @@ class PABericht:
             # Titel für die Tabelle
             self.pdf.append_title2(title)
 
-            # Tabellen-Daten vorbereiten
+            # Tabellen-Daten vorbereiten (Spaltenbreite von 'PSP-Name' ist begrenzt, daher Paragraphs nutzen,
+            # damit der Text umgebrochen wird)
+            name_style = self.pdf.styles['Normal']
+            header_style = ParagraphStyle('HeaderName', parent=self.pdf.styles['Normal'],
+                                          fontName='Helvetica-Bold', fontSize=12, textColor=colors.whitesmoke)
             table_data = [
-                ['PSP-Element', 'PSP-Name', 'Projektende', 'Kontostand']
+                ['PSP-Element', Paragraph('PSP-Name', header_style), 'Projektende', 'Gesamtbudget', 'Kontostand']
             ]
 
             # Zeilen für die Tabelle erstellen
             for _, row in df_negativ.iterrows():
                 table_data.append([
                     row['PSP'],
-                    row['PSPName'],
+                    Paragraph(row['PSPName'], name_style),
                     row['Projektende'].strftime('%d.%m.%Y'),
+                    f"{row['Gesamtbudget']:,.2f} €",
                     f"{row['Kontostand']:,.2f} €"
                 ])
 
-            # Tabelle erstellen und formatieren
-            table = Table(table_data)
+            # Tabelle erstellen und formatieren (Spalte 'PSP-Name' auf 4 cm beschränken)
+            table = Table(table_data, colWidths=[None, 4 * cm, None, None, None])
 
             # Stil für die Tabelle
             style = TableStyle([
@@ -788,7 +802,7 @@ class PABericht:
             negative_style = []
             for i, row in enumerate(df_negativ.itertuples()):
                 table_row = i + 1
-                negative_style.append(('TEXTCOLOR', (3, table_row), (3, table_row), colors.red))
+                negative_style.append(('TEXTCOLOR', (4, table_row), (4, table_row), colors.red))
 
             full_style = TableStyle(style.getCommands() + negative_style)
             table.setStyle(full_style)
