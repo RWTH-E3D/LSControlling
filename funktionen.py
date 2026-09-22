@@ -471,9 +471,21 @@ def plot_pa(df, filename, title):
 def agg_proj(df):
     # Daten nach Projekten gruppieren und letzten Wert für die Kontostände nehmen
     df1 = df.groupby(['PSP', 'PSPName', 'Status', 'Projektende', 'Geldgeber']).last().reset_index()
+
+    # Einnahmen und Ausgaben je Projekt nur für Projekte mit Drittmittelkontostand aggregieren
+    # (ohne Drittmittelkontostand bleibt der Wert leer -> 'k.A.' im Text, leer im CSV)
+    kst_mask = df[['Einnahmen ILA', 'Einnahmen-Ist', 'Eigen- und Industrieanteile', 'Ausgaben-Ist',
+                   'Kontostand Jahr']].notna().any(axis=1)
+    df_ein_aus = df[kst_mask].groupby('PSP')[['Einnahmen ILA', 'Einnahmen-Ist', 'Eigen- und Industrieanteile',
+                                               'Ausgaben-Ist']].sum(numeric_only=True)
+    df_ein_aus['Einnahmen DM'] = df_ein_aus['Einnahmen ILA'].add(df_ein_aus['Einnahmen-Ist']).add(
+        df_ein_aus['Eigen- und Industrieanteile']) * -1
+    df_ein_aus['Ausgaben DM'] = df_ein_aus['Ausgaben-Ist'] * -1
+    df1 = df1.merge(df_ein_aus[['Einnahmen DM', 'Ausgaben DM']], on='PSP', how='left')
+
     return df1[['PSP', 'PSPName', 'PA', 'Status', 'Projektende', 'Geldgeber', 'End Kontostand Budget',
-                'End Kontostand DM', 'Kontostand']].sort_values(by=['PA', 'Projektende', 'PSP', 'Status'],
-                                                                ascending=[True, True, True, True])
+                'End Kontostand DM', 'Einnahmen DM', 'Ausgaben DM', 'Kontostand']].sort_values(
+        by=['PA', 'Projektende', 'PSP', 'Status'], ascending=[True, True, True, True])
 
 
 # Text Reports schreiben
@@ -732,19 +744,13 @@ class PABericht:
         df_negativ = df_negativ.merge(df_budget_proj[['PSP', 'Gesamtbudget']], on='PSP', how='left')
         df_negativ['Gesamtbudget'] = df_negativ['Gesamtbudget'].fillna(0)
 
-        # Einnahmen und Ausgaben je Projekt aus den Drittmittelkontostandsdaten über die Jahre aggregieren
-        df_ein_aus_proj = (df_roh.groupby('PSP')[['Einnahmen ILA', 'Einnahmen-Ist',
-                                                  'Eigen- und Industrieanteile', 'Ausgaben-Ist']]
-                           .sum(numeric_only=True).reset_index())
-        df_ein_aus_proj['Einnahmen'] = (df_ein_aus_proj['Einnahmen ILA'] + df_ein_aus_proj['Einnahmen-Ist']
-                                        + df_ein_aus_proj['Eigen- und Industrieanteile'])
-        df_ein_aus_proj['Ausgaben'] = df_ein_aus_proj['Ausgaben-Ist']
-        df_negativ = df_negativ.merge(df_ein_aus_proj[['PSP', 'Einnahmen', 'Ausgaben']], on='PSP', how='left')
-        df_negativ[['Einnahmen', 'Ausgaben']] = df_negativ[['Einnahmen', 'Ausgaben']].fillna(0) * -1
+        # Einnahmen und Ausgaben je Projekt wurden bereits in agg_proj berechnet (nur für Projekte mit
+        # Drittmittelkontostand); fehlende Werte auf 0 setzen (Vorzeichen ist dort bereits berücksichtigt)
+        df_negativ[['Einnahmen DM', 'Ausgaben DM']] = df_negativ[['Einnahmen DM', 'Ausgaben DM']].fillna(0)
 
         # Überbuchung je Projekt berechnen (Gesamtbudget plus Ausgaben, Ausgaben sind negativ);
         # positive Werte bedeuten keine Überbuchung und werden auf 0 gesetzt
-        df_negativ['Überbuchung'] = df_negativ['Gesamtbudget'].add(df_negativ['Ausgaben']).clip(upper=0)
+        df_negativ['Überbuchung'] = df_negativ['Gesamtbudget'].add(df_negativ['Ausgaben DM']).clip(upper=0)
 
         # Summe aller negativen Kontostände berechnen
         total_negativ = df_negativ['Kontostand'].sum()
@@ -757,22 +763,22 @@ class PABericht:
                 f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n")
 
             # Detaillierte Tabelle für Textbericht
-            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Einnahmen', 'Gesamtbudget', 'Ausgaben', 'Überbuchung',
-                           'Kontostand']
+            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Gesamtbudget', 'Einnahmen DM', 'Ausgaben DM',
+                           'Überbuchung', 'Kontostand']
             detail_df = df_negativ[detail_cols].copy()
             detail_df['Projektende'] = detail_df['Projektende'].dt.strftime('%d.%m.%Y')
-            detail_df['Einnahmen'] = detail_df['Einnahmen'].apply(
-                lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Gesamtbudget'] = detail_df['Gesamtbudget'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
-            detail_df['Ausgaben'] = detail_df['Ausgaben'].apply(
+            detail_df['Einnahmen DM'] = detail_df['Einnahmen DM'].apply(
+                lambda x: locale.format_string('%.2f €', x, grouping=True))
+            detail_df['Ausgaben DM'] = detail_df['Ausgaben DM'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Überbuchung'] = detail_df['Überbuchung'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Kontostand'] = detail_df['Kontostand'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
-            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Einnahmen', 'Gesamtbudget', 'Ausgaben',
-                                 'Überbuchung', 'Kontostand']
+            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Gesamtbudget', 'Einnahmen',
+                                 'Ausgaben', 'Überbuchung', 'Kontostand']
 
             self.txt.append(detail_df.to_string(index=False) + "\n\n")
 
