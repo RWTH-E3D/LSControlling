@@ -524,6 +524,15 @@ def agg_proj(df):
         by=['PA', 'Projektende', 'PSP', 'Status'], ascending=[True, True, True, True])
 
 
+# Einzelkonten und Sammelkonten aggregieren, mit Kontoart kennzeichnen und zu einem Datensatz verbinden
+def aggregiere_konten(df_einzel, df_sammel):
+    df_einzel = agg_proj(df_einzel)
+    df_einzel['Kontoart'] = 'Einzelkonto'
+    df_sammel = agg_proj(df_sammel)
+    df_sammel['Kontoart'] = 'Sammelkonto'
+    return pd.concat([df_einzel, df_sammel], ignore_index=True)
+
+
 # Text Reports schreiben
 class TXTReport:
     def __init__(self, filename):
@@ -766,8 +775,14 @@ class PABericht:
 
     def auflistung_neg_budget_mit_threshold(self, df_beendet, df_roh, threshold, title, sum_up=True):
 
-        # Nur Projekte mit Kontostand unter dem Schwellenwert behalten
-        df_negativ = df_beendet[df_beendet['Kontostand'] < threshold]
+        # Nur Projekte mit negativem Kontostand unter dem Schwellenwert behalten
+        df_negativ = df_beendet[df_beendet['Kontostand'].fillna(0) < threshold]
+        df_negativ = df_negativ[df_negativ['Kontostand'] < 0]
+        if 'Kontoart' in df_negativ.columns:
+            df_negativ = df_negativ.assign(Kontoart=df_negativ['Kontoart'].fillna('k.A.'))
+        df_negativ = df_negativ.copy()
+        df_negativ['End Kontostand Budget'] = df_negativ['End Kontostand Budget'].fillna(0)
+        df_negativ['Kontostand'] = df_negativ['Kontostand'].fillna(0)
 
         # Wenn keine Projekte gefunden wurden, aufhören
         if df_negativ.empty:
@@ -794,15 +809,16 @@ class PABericht:
         # Ergebnisse im Textbericht schreiben (falls gewünscht)
         if self.txt:
             self.txt.append_title(title)
-            self.txt.append(f"Anzahl betroffener Projekte: {len(df_negativ)}\n")
+            self.txt.append(f"Anzahl betroffener Einzel- und Sammelkonten: {len(df_negativ)}\n")
             self.txt.append(
                 f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n")
 
             # Detaillierte Tabelle für Textbericht
-            detail_cols = ['PSP', 'PSPName', 'Projektende', 'Gesamtbudget', 'Einnahmen DM', 'Ausgaben DM',
-                           'Überbuchung', 'Kontostand']
+            detail_cols = ['PSP', 'PSPName', 'Kontoart', 'Projektende', 'Gesamtbudget', 'Einnahmen DM',
+                           'Ausgaben DM', 'Überbuchung', 'Kontostand']
             detail_df = df_negativ[detail_cols].copy()
-            detail_df['Projektende'] = detail_df['Projektende'].dt.strftime('%d.%m.%Y')
+            detail_df['Projektende'] = detail_df['Projektende'].apply(
+                lambda x: x.strftime('%d.%m.%Y') if pd.notna(x) else 'k.A.')
             detail_df['Gesamtbudget'] = detail_df['Gesamtbudget'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Einnahmen DM'] = detail_df['Einnahmen DM'].apply(
@@ -813,8 +829,8 @@ class PABericht:
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
             detail_df['Kontostand'] = detail_df['Kontostand'].apply(
                 lambda x: locale.format_string('%.2f €', x, grouping=True))
-            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Projektende', 'Gesamtbudget', 'Einnahmen',
-                                 'Ausgaben', 'Überbuchung', 'Kontostand']
+            detail_df.columns = ['PSP-Element', 'PSP-Name', 'Kontoart', 'Projektende', 'Gesamtbudget',
+                                 'Einnahmen', 'Ausgaben', 'Überbuchung', 'Kontostand']
 
             self.txt.append(detail_df.to_string(index=False) + "\n\n")
 
@@ -832,28 +848,31 @@ class PABericht:
             header_style = ParagraphStyle('HeaderName', parent=self.pdf.styles['Normal'],
                                           fontName='Helvetica-Bold', fontSize=12, textColor=colors.whitesmoke)
             table_data = [
-                ['PSP-Element', Paragraph('PSP-Name', header_style), 'Projektende', 'Überbuchung', 'Kontostand']
+                ['PSP-Element', Paragraph('PSP-Name', header_style), 'Kontoart',
+                 'Projektende', 'Überbuchung', 'Kontostand']
             ]
 
             # Zeilen für die Tabelle erstellen
             for _, row in df_negativ.iterrows():
+                projektende = row['Projektende'].strftime('%d.%m.%Y') if pd.notna(row['Projektende']) else 'k.A.'
                 table_data.append([
                     row['PSP'],
                     Paragraph(row['PSPName'], name_style),
-                    row['Projektende'].strftime('%d.%m.%Y'),
+                    row['Kontoart'],
+                    projektende,
                     f"{row['Überbuchung']:,.2f} €",
                     f"{row['Kontostand']:,.2f} €"
                 ])
 
             # Tabelle erstellen und formatieren (Spalte 'PSP-Name' auf 4 cm beschränken)
-            table = Table(table_data, colWidths=[None, 4 * cm, None, None, None])
+            table = Table(table_data, colWidths=[None, 4 * cm, None, None, None, None])
 
             # Stil für die Tabelle
             style = TableStyle([
                 ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#00549F")),
                 ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
                 ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('ALIGN', (3, 1), (-1, -1), 'RIGHT'),
+                ('ALIGN', (4, 1), (-1, -1), 'RIGHT'),
                 ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor("#C7DDF2")),
                 ('GRID', (0, 0), (-1, -1), 1, colors.black),
                 ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
@@ -867,9 +886,9 @@ class PABericht:
             for i, row in enumerate(df_negativ.itertuples()):
                 table_row = i + 1
                 if row.Überbuchung < 0:
-                    negative_style.append(('TEXTCOLOR', (3, table_row), (3, table_row), colors.red))
-                if row.Kontostand < 0:
                     negative_style.append(('TEXTCOLOR', (4, table_row), (4, table_row), colors.red))
+                if row.Kontostand < 0:
+                    negative_style.append(('TEXTCOLOR', (5, table_row), (5, table_row), colors.red))
 
             full_style = TableStyle(style.getCommands() + negative_style)
             table.setStyle(full_style)
@@ -881,10 +900,12 @@ class PABericht:
             self.pdf.append(Paragraph("Bemerkungen:", self.pdf.styles['Heading3']))
             self.pdf.append(Paragraph(
                 "'Überbuchung' bezeichnet die Differenz zwischen dem Gesamtbudget und den tatsächlich getätigten "
-                "Ausgaben. 'Kontostand' bezeichnet die Differenz zwischen realen Einnahmen und Ausgaben.",
+                "Ausgaben. 'Kontostand' bezeichnet die Differenz zwischen realen Einnahmen und Ausgaben. "
+                "Bei Einzelkonten wird der Kontostand aus den Drittmitteldaten übernommen, bei Sammelkonten "
+                "(die keine eigenen Drittmittelkonten haben) aus dem Budget.",
                 self.pdf.styles['Normal']))
             self.pdf.append(Paragraph(
-                f"Insgesamt {len(df_negativ)} abgeschlossene Projekte mit negativem Kontostand unter {locale.format_string('%.2f', threshold, grouping=True)}€. ",
+                f"Insgesamt {len(df_negativ)} Einzel- und Sammelkonten mit negativem Kontostand unter {locale.format_string('%.2f', threshold, grouping=True)}€. ",
                 self.pdf.styles['Normal']))
             self.pdf.append(Paragraph(f"Gesamtsumme aller negativen Kontostände: {locale.format_string('%.2f', total_negativ, grouping=True)}€\n\n",
                 self.pdf.styles['Normal']))

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
-from funktionen import PABericht, RandomTemp, TXTReport, PDFReport, agg_proj, write_csv, import_sap_csv, \
-    import_detail_plot, laufende_projekte_ignorieren, nur_sammelkonten, keine_sammelkonten, \
-    nur_laufende_projekte, LSControllingConfig, LogContext
+from funktionen import PABericht, RandomTemp, TXTReport, PDFReport, agg_proj, aggregiere_konten, \
+    write_csv, import_sap_csv, import_detail_plot, laufende_projekte_ignorieren, nur_sammelkonten, \
+    keine_sammelkonten, nur_laufende_projekte, LSControllingConfig, LogContext
 
 if __name__ == "__main__":
     try:
@@ -70,11 +70,14 @@ if __name__ == "__main__":
             with LogContext(f"Erzeugung Sub-Bericht {pa[2]}"):
                 bericht.pa_auflistung(*pa)
 
-        # ggf. negative Kontostände für abgeschlossene Projekte auflisten
+        # ggf. negative Kontostände für abgeschlossene Einzelkonten und Sammelkonten auflisten
+        # (Kontostand der Sammelkonten wird dabei aus dem Budget gebildet)
         thresh = float(cfg['neg_threshold'])
-        with LogContext(f"Auflistung negativer Kontostände unter {thresh} Euro für IKZ {ikz}"):
-            bericht.auflistung_neg_budget_mit_threshold(agg_proj(df_ikz_ek_abgelaufen), df_ikz, thresh,
-                                                        f"Negative Kontenstände unter {thresh} Euro für IKZ {ikz}")
+        with LogContext(f"Auflistung negativer Einzel- und Sammelkontenstände unter {thresh} Euro für IKZ {ikz}"):
+            df_negativ = aggregiere_konten(df_ikz_ek_abgelaufen, df_ikz_sk)
+            bericht.auflistung_neg_budget_mit_threshold(df_negativ, df_ikz, thresh,
+                                                        f"Negative Einzel- und Sammelkontenstände unter "
+                                                        f"{thresh} Euro für IKZ {ikz}")
 
         # Zusammenfassung schreiben
         with LogContext(f"Erzeugung der Zusammenfassung für IKZ {ikz}"):
