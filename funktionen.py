@@ -213,16 +213,59 @@ def keine_sammelkonten(df):
     return not_cont(df, "Geldgeber", "^999$|^1$", True)
 
 
-# involvierte IKZ aus dem Datensatz extrahieren, wenn mehr als eine dann, Exception werfen
-def get_ikz(df):
-    df_ikz = df['PSP'].str[5:11]
-    grouped = df_ikz.value_counts()
+# Menge der in den PSP-Elementen enthaltenen IKZ eines Datensatzes extrahieren
+def get_ikz_set(df):
+    return set(df['PSP'].str[5:11])
 
-    # Überprüfe die Anzahl der Gruppen
-    if len(grouped) > 1:
-        raise Exception(f"Mehr als eine IKZ im Datensatz gefunden! Bitte prüfen!\n{grouped}")
+
+# Haupt-IKZ aus den Zahlungsdaten (Budget, Obligo, Kontostand) bestimmen; dort muss es
+# genau eine gemeinsame IKZ geben. In den Stammdaten dürfen zusätzlich IKZs vorkommen,
+# die in den Zahlungsdaten nicht referenziert werden; diese werden nur gewarnt.
+def bestimme_ikz(df_stammdaten, df_budget, df_obligo, df_kst):
+    ikz_stammdaten = get_ikz_set(df_stammdaten)
+    ikz_budget = get_ikz_set(df_budget)
+    ikz_obligo = get_ikz_set(df_obligo)
+    ikz_kst = get_ikz_set(df_kst)
+
+    # In den Zahlungsdaten darf es nur genau eine IKZ geben
+    if len(ikz_budget) > 1:
+        raise Exception(f"Mehr als eine IKZ im Budgetdatensatz gefunden! Bitte prüfen!\n"
+                        f"{df_budget['PSP'].str[5:11].value_counts()}")
+    if len(ikz_obligo) > 1:
+        raise Exception(f"Mehr als eine IKZ im Obligodatensatz gefunden! Bitte prüfen!\n"
+                        f"{df_obligo['PSP'].str[5:11].value_counts()}")
+    if len(ikz_kst) > 1:
+        raise Exception(f"Mehr als eine IKZ im Kontostandsdatensatz gefunden! Bitte prüfen!\n"
+                        f"{df_kst['PSP'].str[5:11].value_counts()}")
+
+    # Die IKZ der Zahlungsdaten müssen alle übereinstimmen
+    if not (ikz_budget == ikz_obligo == ikz_kst):
+        raise Exception(f"Die IKZ-Werte der Zahlungsdaten stimmen nicht überein! "
+                        f"Budget: {sorted(ikz_budget)}, Obligo: {sorted(ikz_obligo)}, "
+                        f"Kontostand: {sorted(ikz_kst)}")
+
+    # Haupt-IKZ aus den Zahlungsdaten bestimmen (bei leeren Zahlungsdaten: aus den Stammdaten)
+    if ikz_budget:
+        ikz = next(iter(ikz_budget))
     else:
-        return grouped.index[0]
+        vc = df_stammdaten['PSP'].str[5:11].value_counts()
+        if len(vc) == 0:
+            raise Exception("Keine IKZ gefunden! Bitte prüfen!")
+        ikz = vc.index[0]
+
+    # Stammdaten: Die Haupt-IKZ muss vorhanden sein; weitere IKZ, die in den Zahlungsdaten
+    # nicht referenziert werden, werden nur gewarnt, da sie für die Auswertung keine Rolle spielen
+    if ikz not in ikz_stammdaten:
+        raise Exception(f"Die Haupt-IKZ {ikz} aus den Zahlungsdaten ist in den Stammdaten "
+                        f"({sorted(ikz_stammdaten)}) nicht vorhanden! Bitte prüfen!")
+    orphans = ikz_stammdaten - {ikz}
+    if orphans:
+        orphan_psp = (df_stammdaten[df_stammdaten['PSP'].str[5:11].isin(orphans)]
+                      .sort_values('PSP').to_string(index=False))
+        print(f"WARNUNG: In den Stammdaten gefunden, aber in den Zahlungsdaten (Budget/Obligo/Kontostand) "
+              f"nicht referenziert und daher ignoriert: {sorted(orphans)}\n{orphan_psp}\n")
+
+    return ikz
 
 
 # Anzahl der Jahre im Datensatz zählen. Wenn nur ein Jahr enthalten ist, dann soll eine Exception geworfen werden
@@ -274,15 +317,8 @@ def import_sap_csv(config: LSControllingConfig):
     df_kst_relevant.columns = ['PSP', 'PSPName', 'Jahr', 'Einnahmen ILA', 'Einnahmen-Ist',
                                'Eigen- und Industrieanteile', 'Ausgaben-Ist', 'Kontostand Jahr']
 
-    # IKZ der Datensätze prüfen (es müssen alle aus allen Datensätzen gleich sein)
-    ikz_stammdaten = get_ikz(df_stammdaten_relevant)
-    ikz_budget = get_ikz(df_budget_relevant)
-    ikz_obligo = get_ikz(df_obligo_relevant)
-    ikz_kst = get_ikz(df_kst_relevant)
-
-    if not (ikz_stammdaten == ikz_budget == ikz_obligo == ikz_kst):
-        raise Exception("Die IKZ-Werte der vier Input Dateien stimmen nicht überein!")
-    ikz = ikz_stammdaten
+    # IKZ der Datensätze bestimmen und prüfen (ungenutzte IKZs in den Stammdaten werden nur gewarnt)
+    ikz = bestimme_ikz(df_stammdaten_relevant, df_budget_relevant, df_obligo_relevant, df_kst_relevant)
 
     # Bereinigen und Gruppieren nach Ergebnissen pro Jahr
     df_budget_relevant = df_budget_relevant.groupby(['PSP', 'PSPName', 'Jahr']).sum(numeric_only=True).reset_index()
