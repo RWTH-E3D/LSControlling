@@ -280,7 +280,7 @@ def check_jahr(df):
 def import_sap_csv(config: LSControllingConfig):
     # Festlegung der Datentypen (abweichend von standard)
     cv_stammdaten = 'str'
-    cv_budget = {0: 'str', 2: 'str', 7: 'float', 8: 'float', 9: 'float'}
+    cv_budget = {0: 'str', 2: 'str', 8: 'float', 9: 'float', 10: 'float'}
     cv_obligo = {0: 'str', 3: 'str', 4: 'str', 7: 'float'}
     cv_kst = {0: 'str', 1: 'str', 2: 'str', 3: 'float', 4: 'float', 5: 'float', 6: 'float', 7: 'float'}
 
@@ -299,13 +299,13 @@ def import_sap_csv(config: LSControllingConfig):
     df_kst = load_csv_with_dynamic_header(config['csv_kst'], config['header_kst'], cv_kst)
 
     # Daten vorab bereinigen (alle Zeilen löschen, die ein Ergebnis oder Gesamtergebnis sind)
-    df_budget = not_cont(df_budget, 6, 'Ergebnis')
+    df_budget = not_cont(df_budget, 7, 'Ergebnis')
     df_kst = not_cont(df_kst, 2, 'Ergebnis')
     df_kst = df_kst[df_kst[0] != 'Gesamtergebnis']
 
     # Auswahl und Sortierung von relevanten Spalten der einzelnen Tabellen und NaN mit 0 ersetzen
     df_stammdaten_relevant = df_stammdaten[[3, 4, 2, 7, 10]]
-    df_budget_relevant = df_budget[[0, 1, 2, 7, 8, 9]].fillna(0)
+    df_budget_relevant = df_budget[[0, 1, 2, 8, 9, 10]].fillna(0)
     df_obligo_relevant = df_obligo[[3, 4, 0, 7]].fillna(0)
     df_kst_relevant = df_kst[[0, 1, 2, 3, 4, 5, 6, 7]].fillna(0)
 
@@ -357,6 +357,9 @@ def import_sap_csv(config: LSControllingConfig):
                                     on=['PSP', 'PSPName', 'Status', 'Projektende', 'Geldgeber', 'Jahr']
                                     )
     df_budget_kst_merged['PA'] = df_budget_kst_merged['PSP'].str[3:5]
+    # 31.12.9999 ist in SAP das Kennzeichen für 'offen/laufend', liegt aber außerhalb des
+    # darstellbaren Bereichs von datetime64 -> auf 31.12.2099 ersetzen, bevor geparst wird
+    df_budget_kst_merged['Projektende'] = df_budget_kst_merged['Projektende'].replace('31.12.9999', '31.12.2099')
     df_budget_kst_merged['Projektende'] = pd.to_datetime(df_budget_kst_merged['Projektende'], format='%d.%m.%Y')
 
     # Berechne die kumulative Summe nur für PSP-Elemente mit Einträgen in "Kontostand Jahr"

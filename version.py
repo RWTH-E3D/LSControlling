@@ -1,1 +1,1 @@
-program_version = "v1.1.5"
+program_version = "v1.2.0"
